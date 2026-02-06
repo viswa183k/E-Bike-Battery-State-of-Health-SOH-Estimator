@@ -1,0 +1,59 @@
+// Ebike_Battery_SOH_Estimator.ino
+// Estimates State-of-Health using voltage sag + cycle count (prototype logic)
+
+#include <Wire.h>
+#include <Adafruit_INA219.h>
+
+Adafruit_INA219 ina219;
+
+float nominalCapacity_Ah = 20.0;  // Example pack capacity
+float internalResistance_mOhm = 60.0; // initial estimate (tunable)
+unsigned long lastMs = 0;
+
+float totalDischarged_Ah = 0.0;
+int cycleCount = 0;
+float soh = 100.0;
+
+float prevCurrent_A = 0.0;
+
+void setup() {
+  Serial.begin(9600);
+  ina219.begin();
+  lastMs = millis();
+  Serial.println("E-Bike Battery SOH Estimator");
+}
+
+void loop() {
+  float busV = ina219.getBusVoltage_V();
+  float current_mA = ina219.getCurrent_mA();
+  float current_A = current_mA / 1000.0;
+
+  unsigned long now = millis();
+  float dt_h = (now - lastMs) / 3600000.0;
+  lastMs = now;
+
+  // Coulomb counting (discharge only)
+  if (current_A > 0.2) { // discharge threshold
+    totalDischarged_Ah += current_A * dt_h;
+  }
+
+  // Detect simple cycle (very rough): when discharged Ah crosses nominal capacity
+  if (totalDischarged_Ah >= nominalCapacity_Ah) {
+    cycleCount++;
+    totalDischarged_Ah = 0.0;
+  }
+
+  // Estimate voltage sag (proxy for aging)
+  float sagScore = constrain(1.0 - (internalResistance_mOhm / 120.0), 0.5, 1.0);
+
+  // SOH model (simple weighted score)
+  soh = 100.0 * (0.7 * sagScore + 0.3 * max(0.0, 1.0 - (float)cycleCount / 1000.0));
+  soh = constrain(soh, 60.0, 100.0);
+
+  Serial.print("V: "); Serial.print(busV,2);
+  Serial.print(" | I: "); Serial.print(current_A,2);
+  Serial.print(" A | Cycles: "); Serial.print(cycleCount);
+  Serial.print(" | SOH: "); Serial.print(soh,1); Serial.println("%");
+
+  delay(800);
+}
